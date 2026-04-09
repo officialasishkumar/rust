@@ -1229,8 +1229,9 @@ pub enum AttributeKind {
 
     /// Represents [`#[link_section]`](https://doc.rust-lang.org/reference/abi.html#the-link_section-attribute)
     LinkSection {
-        name: Symbol,
         span: Span,
+        name: Symbol,
+        name_span: Span,
     },
 
     /// Represents `#[linkage]`.

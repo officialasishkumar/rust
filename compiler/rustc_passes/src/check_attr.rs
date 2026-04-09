@@ -43,6 +43,7 @@ use rustc_session::lint::builtin::{
 use rustc_session::parse::feature_err;
 use rustc_span::edition::Edition;
 use rustc_span::{DUMMY_SP, Ident, Span, Symbol, sym};
+use rustc_target::spec::BinaryFormat;
 use rustc_trait_selection::error_reporting::InferCtxtErrorExt;
 use rustc_trait_selection::infer::{TyCtxtInferExt, ValuePairs};
 use rustc_trait_selection::traits::ObligationCtxt;
@@ -199,6 +200,9 @@ impl<'tcx> CheckAttrVisitor<'tcx> {
                 Attribute::Parsed(AttributeKind::Link(_, attr_span)) => {
                     self.check_link(hir_id, *attr_span, span, target)
                 },
+                Attribute::Parsed(AttributeKind::LinkSection { span: _, name, name_span }) => {
+                    self.check_link_section(*name, *name_span)
+                },
                 Attribute::Parsed(AttributeKind::MacroExport { span, .. }) => {
                     self.check_macro_export(hir_id, *span, target)
                 },
@@ -249,7 +253,6 @@ impl<'tcx> CheckAttrVisitor<'tcx> {
                     | AttributeKind::Lang(..)
                     | AttributeKind::LinkName { .. }
                     | AttributeKind::LinkOrdinal { .. }
-                    | AttributeKind::LinkSection { .. }
                     | AttributeKind::Linkage(..)
                     | AttributeKind::MacroEscape( .. )
                     | AttributeKind::MacroUse { .. }
@@ -1194,6 +1197,46 @@ impl<'tcx> CheckAttrVisitor<'tcx> {
             attr_span,
             errors::Link { span: (target != Target::ForeignMod).then_some(span) },
         );
+    }
+
+    /// Checks if `#[link_section]` has a valid argument.
+    fn check_link_section(&self, name: Symbol, name_span: Span) {
+        // We (currently) only validate macho section specifiers.
+        match self.tcx.sess.target.binary_format {
+            BinaryFormat::MachO => match Self::check_link_section_macho(name) {
+                Ok(()) => {}
+                Err(reason) => {
+                    let err = errors::InvalidMachoSection { name_span, reason };
+                    self.tcx.dcx().emit_err(err);
+                }
+            },
+            BinaryFormat::Coff | BinaryFormat::Elf | BinaryFormat::Wasm | BinaryFormat::Xcoff => {}
+        }
+    }
+
+    fn check_link_section_macho(name: Symbol) -> Result<(), errors::InvalidMachoSectionReason> {
+        use errors::InvalidMachoSectionReason as Reason;
+
+        let mut parts = name.as_str().split(',').map(|s| s.trim());
+
+        // The segment can be empty.
+        let _segment = parts.next();
+
+        // But the section is required.
+        let section = match parts.next() {
+            None | Some("") => return Err(Reason::MissingSection),
+            Some(section) => section,
+        };
+
+        if section.len() > 16 {
+            return Err(Reason::SectionTooLong { section: section.to_string() });
+        }
+
+        // LLVM also checks the other components of the section specifier, but that logic is hard to
+        // keep in sync. We skip it here for now, assuming that if you got that far you'll be able
+        // to interpret the LLVM errors.
+
+        Ok(())
     }
 
     /// Checks if `#[rustc_legacy_const_generics]` is applied to a function and has a valid argument.
