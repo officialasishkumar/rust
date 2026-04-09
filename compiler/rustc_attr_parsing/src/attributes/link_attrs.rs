@@ -497,7 +497,7 @@ impl<S: Stage> SingleAttributeParser<S> for LinkSectionParser {
             return None;
         }
 
-        Some(LinkSection { name, span: cx.attr_span })
+        Some(LinkSection { name, name_span: nv.value_span, span: cx.attr_span })
     }
 }
 
